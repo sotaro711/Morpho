@@ -104,7 +104,8 @@ export function blockRaisesNm(stacks: Stack[], config: SteppedConfig): number[] 
     0,
     ...heights.filter((_, i) => config.blocks[i].widthNm > 0),
   );
-  return heights.map((h) => Math.max(0, top - h));
+  // 総膜厚が同じでも足す順で 1e-14 程度ずれる。層境界と同じ精度で 0 に丸める。
+  return heights.map((h) => (top - h < 1e-6 ? 0 : top - h));
 }
 
 /** 単位胞の周期（全ブロック幅の合計）。 */

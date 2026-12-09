@@ -142,7 +142,12 @@ export default function Home() {
                 stacks={stacks}
                 activeId={activeStack.id}
                 onSelect={setActiveStackId}
-                onChange={setStacks}
+                onChange={(next) => {
+                  setStacks(next);
+                  if (next.length < 2) {
+                    setStepped((prev) => ({ ...prev, alignTops: false }));
+                  }
+                }}
               />
               {stacks.length > 1 && !isStepped(stepped) && (
                 <div>
