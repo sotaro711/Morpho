@@ -1,9 +1,9 @@
 /**
  * 段付き周期構造のモデル。
  *
- * 「全ブロック（カラム）は同じ層スタックを共有し、基板上げの有無だけが異なる」
+ * 「ブロック（カラム）はそれぞれ多層膜を 1 つ選び、基板上げの有無を持つ」
  * という組み立て規約をこのモジュールに閉じ込める（stack.ts の段付き版）。
- * ブロックが空なら平面多層膜（従来どおり）で、モード切替は存在しない —
+ * ブロックが空なら選択中の多層膜だけの平面多層膜で、モード切替は存在しない —
  * 設定の結果としてどちらかになる。
  *
  * バックエンド検証スクリプト backend/scripts/stepped_grating_validation.py の
@@ -22,13 +22,47 @@ import type {
 import type { Medium, Optics, Settings } from "@/lib/stack";
 import { apiOptics, toSimulationRequest } from "@/lib/stack";
 
+/** 多層膜 1 つ分。films は入射側（上）→ 基板側（下）の順。 */
+export type Stack = { id: string; name: string; films: EditableLayer[] };
+
+export const DEFAULT_STACK_ID = "stack-1";
+
+export const DEFAULT_STACKS: Stack[] = [
+  { id: DEFAULT_STACK_ID, name: "多層膜 A", films: [] },
+];
+
+/** id の多層膜。削除済みの id は先頭の多層膜として扱う。 */
+export function stackOf(stacks: Stack[], stackId: string): Stack {
+  return stacks.find((s) => s.id === stackId) ?? stacks[0];
+}
+
+/** まだ使われていない「多層膜 A, B, …」の名前。 */
+export function nextStackName(stacks: Stack[]): string {
+  const used = new Set(stacks.map((s) => s.name));
+  for (let i = 0; ; i++) {
+    const letter = String.fromCharCode(65 + (i % 26));
+    const name = `多層膜 ${letter}${i < 26 ? "" : Math.floor(i / 26) + 1}`;
+    if (!used.has(name)) return name;
+  }
+}
+
 /** 段差の 1 ブロック（カラム）。id は React のキー用。 */
-export type StepBlock = { id: string; widthNm: number; raised: boolean };
+export type StepBlock = {
+  id: string;
+  widthNm: number;
+  raised: boolean;
+  stackId: string;
+};
 
 /** 段差の設定。blocks が空 = 段差なし = 平面多層膜。 */
 export type SteppedConfig = {
   raiseNm: number;
   blocks: StepBlock[];
+  /**
+   * 上面を揃えるか。true のとき、各ブロックの台座の高さは「いちばん厚い多層膜との
+   * 膜厚の差」になり、raiseNm とブロックの raised は使わない。
+   */
+  alignTops: boolean;
   /** 最大回折次数 M（m = -M〜+M を計算に含める）。基底数は 2M+1。 */
   maxOrder: number;
 };
@@ -45,12 +79,33 @@ export const MAX_ORDER_LIMIT = 30;
 export const DEFAULT_STEPPED: SteppedConfig = {
   raiseNm: 235, // 研究の設計値 λ0/2（λ0 = 470nm）
   blocks: [],
+  alignTops: false,
   maxOrder: DEFAULT_MAX_ORDER,
 };
 
 /** 段差が設定されているか（= 段付き周期構造として計算するか）。 */
 export function isStepped(config: SteppedConfig): boolean {
   return config.blocks.some((b) => b.widthNm > 0);
+}
+
+function filmsThicknessNm(stack: Stack): number {
+  return stack.films.reduce((sum, l) => sum + l.thicknessNm, 0);
+}
+
+/** ブロックごとの台座（基板上げ）の高さ。幅 0 のブロックも含め blocks と同じ並び。 */
+export function blockRaisesNm(stacks: Stack[], config: SteppedConfig): number[] {
+  if (!config.alignTops) {
+    return config.blocks.map((b) => (b.raised ? config.raiseNm : 0));
+  }
+  const heights = config.blocks.map((b) =>
+    filmsThicknessNm(stackOf(stacks, b.stackId)),
+  );
+  const top = Math.max(
+    0,
+    ...heights.filter((_, i) => config.blocks[i].widthNm > 0),
+  );
+  // 総膜厚が同じでも足す順で 1e-14 程度ずれる。層境界と同じ精度で 0 に丸める。
+  return heights.map((h) => (top - h < 1e-6 ? 0 : top - h));
 }
 
 /** 単位胞の周期（全ブロック幅の合計）。 */
@@ -67,11 +122,10 @@ export type Slab = { name: string; thicknessNm: number } & Optics;
 export function columnProfile(
   films: EditableLayer[],
   substrate: Medium,
-  raised: boolean,
   raiseNm: number,
 ): Slab[] {
   const prof: Slab[] = [];
-  if (raised) {
+  if (raiseNm > 0) {
     // 基板上げ = 基板材料の台座。名前も基板と揃え、断面図で同じ色になるようにする
     prof.push({ ...substrate, thicknessNm: raiseNm });
   }
@@ -100,27 +154,37 @@ export function materialAt(prof: Slab[], zNm: number): Slab | null {
 
 /**
  * 現在の入力から API リクエストを組み立てる。
- * 段差が無ければ平面版（toSimulationRequest）にそのまま委譲する。
+ * 段差が無ければ、選択中の多層膜を平面版（toSimulationRequest）にそのまま委譲する。
  */
 export function toSteppedSimulationRequest(
   settings: Settings,
-  films: EditableLayer[],
+  stacks: Stack[],
+  activeStackId: string,
   substrate: Medium,
   config: SteppedConfig,
 ): SimulationRequest {
   if (!isStepped(config)) {
-    return toSimulationRequest(settings, films, substrate);
+    return toSimulationRequest(
+      settings,
+      stackOf(stacks, activeStackId).films,
+      substrate,
+    );
   }
 
   // カラム（x 方向の区間）と、その z プロファイル
-  const blocks = config.blocks.filter((b) => b.widthNm > 0);
+  const raises = blockRaisesNm(stacks, config);
   const columns: { xNm: number; widthNm: number; prof: Slab[] }[] = [];
   let x = 0;
-  for (const b of blocks) {
+  for (const [i, b] of config.blocks.entries()) {
+    if (b.widthNm <= 0) continue;
     columns.push({
       xNm: x,
       widthNm: b.widthNm,
-      prof: columnProfile(films, substrate, b.raised, config.raiseNm),
+      prof: columnProfile(
+        stackOf(stacks, b.stackId).films,
+        substrate,
+        raises[i],
+      ),
     });
     x += b.widthNm;
   }
@@ -186,7 +250,7 @@ export function toSteppedSimulationRequest(
 export type StructureColumn = {
   xNm: number;
   widthNm: number;
-  raised: boolean;
+  stackName: string;
   slabs: (Slab & { zNm: number })[];
 };
 
@@ -195,23 +259,32 @@ export type StructureColumn = {
  * 表示される構造と計算される構造は常に一致する。ブロックが空なら空配列。
  */
 export function structureColumns(
-  films: EditableLayer[],
+  stacks: Stack[],
   substrate: Medium,
   config: SteppedConfig,
 ): { periodNm: number; columns: StructureColumn[] } {
-  const blocks = config.blocks.filter((b) => b.widthNm > 0);
+  const raises = blockRaisesNm(stacks, config);
   const columns: StructureColumn[] = [];
   let x = 0;
-  for (const b of blocks) {
+  for (const [i, b] of config.blocks.entries()) {
+    if (b.widthNm <= 0) continue;
     let z = 0;
-    const slabs = columnProfile(films, substrate, b.raised, config.raiseNm).map(
-      (slab) => {
-        const placed = { ...slab, zNm: z };
-        z += slab.thicknessNm;
-        return placed;
-      },
-    );
-    columns.push({ xNm: x, widthNm: b.widthNm, raised: b.raised, slabs });
+    const stack = stackOf(stacks, b.stackId);
+    const slabs = columnProfile(
+      stack.films,
+      substrate,
+      raises[i],
+    ).map((slab) => {
+      const placed = { ...slab, zNm: z };
+      z += slab.thicknessNm;
+      return placed;
+    });
+    columns.push({
+      xNm: x,
+      widthNm: b.widthNm,
+      stackName: stack.name,
+      slabs,
+    });
     x += b.widthNm;
   }
   return { periodNm: x, columns };

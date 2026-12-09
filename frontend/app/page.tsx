@@ -10,6 +10,7 @@ import { Field } from "@/components/Field";
 import { OpticsFields } from "@/components/OpticsFields";
 import { PairInsertForm } from "@/components/PairInsertForm";
 import { SettingsForm } from "@/components/SettingsForm";
+import { StackTabs } from "@/components/StackTabs";
 import { useSimulator } from "@/components/SimulatorProvider";
 import { StepEditor } from "@/components/StepEditor";
 import { Button } from "@/components/ui/button";
@@ -20,10 +21,15 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { saveResult } from "@/lib/api/client";
+import { saveResult, type EditableLayer } from "@/lib/api/client";
 import { hasDiffractionModes } from "@/lib/diffraction";
 import { structureLayers, type Medium, type Settings } from "@/lib/stack";
-import { isStepped, structureColumns, toSteppedSimulationRequest } from "@/lib/stepped";
+import {
+  isStepped,
+  stackOf,
+  structureColumns,
+  toSteppedSimulationRequest,
+} from "@/lib/stepped";
 
 // Plotly はブラウザ専用なので SSR を無効化して読み込む。
 const StructureView = dynamic(() => import("@/components/StructureView"), {
@@ -52,8 +58,10 @@ export default function Home() {
     setSettings,
     substrate,
     setSubstrate,
-    films,
-    setFilms,
+    stacks,
+    setStacks,
+    activeStackId,
+    setActiveStackId,
     stepped,
     setStepped,
     mode,
@@ -68,9 +76,23 @@ export default function Home() {
   const patchSettings = (p: Partial<Settings>) =>
     setSettings((s) => ({ ...s, ...p }));
 
+  const activeStack = stackOf(stacks, activeStackId);
+  const updateFilms = (update: (prev: EditableLayer[]) => EditableLayer[]) =>
+    setStacks((prev) =>
+      prev.map((s) =>
+        s.id === activeStack.id ? { ...s, films: update(s.films) } : s,
+      ),
+    );
+
   const runSimulation = async () => {
     // 段差の有無は選ぶものではなく、設定の結果として決まる。
-    const base = toSteppedSimulationRequest(settings, films, substrate, stepped);
+    const base = toSteppedSimulationRequest(
+      settings,
+      stacks,
+      activeStack.id,
+      substrate,
+      stepped,
+    );
     // 直列に実行する: バックエンドは 1 リクエストずつ解くので並列でも速くならず、
     // 待ち行列に入った方がプロキシタイムアウトに達するリスクだけが増えるため。
     // 2 本目の run が始まるまで前回の角度チャートが残らないよう、先に消しておく。
@@ -116,7 +138,43 @@ export default function Home() {
               <CardTitle className="text-base">多層膜</CardTitle>
             </CardHeader>
             <CardContent className="grid gap-3">
-              <LayerEditor layers={films} onChange={setFilms} />
+              <StackTabs
+                stacks={stacks}
+                activeId={activeStack.id}
+                onSelect={setActiveStackId}
+                onChange={(next) => {
+                  setStacks(next);
+                  if (next.length < 2) {
+                    setStepped((prev) => ({ ...prev, alignTops: false }));
+                  }
+                }}
+              />
+              {stacks.length > 1 && !isStepped(stepped) && (
+                <div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      setStepped((prev) => ({
+                        ...prev,
+                        blocks: stacks.map((s) => ({
+                          id: crypto.randomUUID(),
+                          widthNm: 300,
+                          raised: false,
+                          stackId: s.id,
+                        })),
+                      }))
+                    }
+                  >
+                    多層膜を横に並べる
+                  </Button>
+                </div>
+              )}
+              <LayerEditor
+                layers={activeStack.films}
+                onChange={(films) => updateFilms(() => films)}
+              />
               <div className="border-t pt-3">
                 <MediumRow label="基板" value={substrate} onChange={setSubstrate} />
               </div>
@@ -125,22 +183,29 @@ export default function Home() {
 
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">ペアをまとめて挿入</CardTitle>
+              <CardTitle className="text-base">
+                ペアをまとめて挿入
+                {stacks.length > 1 && (
+                  <span className="ml-2 text-xs font-normal text-muted-foreground">
+                    → {activeStack.name}
+                  </span>
+                )}
+              </CardTitle>
             </CardHeader>
             <CardContent>
               {/* 多層膜スタックの一番上（入射側寄り）にまとめて積む */}
               <PairInsertForm
-                onInsert={(block) => setFilms((prev) => [...block, ...prev])}
+                onInsert={(block) => updateFilms((prev) => [...block, ...prev])}
               />
             </CardContent>
           </Card>
 
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">段差</CardTitle>
+              <CardTitle className="text-base">ブロックの並び（段差）</CardTitle>
             </CardHeader>
             <CardContent>
-              <StepEditor value={stepped} onChange={setStepped} />
+              <StepEditor stacks={stacks} value={stepped} onChange={setStepped} />
             </CardContent>
           </Card>
 
@@ -173,10 +238,10 @@ export default function Home() {
             </CardHeader>
             <CardContent>
               <StructureView
-                layers={structureLayers(films, substrate)}
+                layers={structureLayers(activeStack.films, substrate)}
                 stepped={
                   isStepped(stepped)
-                    ? structureColumns(films, substrate, stepped)
+                    ? structureColumns(stacks, substrate, stepped)
                     : undefined
                 }
               />

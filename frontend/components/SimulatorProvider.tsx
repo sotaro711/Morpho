@@ -2,22 +2,27 @@
 
 import { createContext, useContext, useState } from "react";
 
-import type { EditableLayer } from "@/lib/api/client";
 import { DEFAULT_DIFFRACTION_MODE, type DiffractionMode } from "@/lib/diffraction";
 import { useSweep } from "@/lib/hooks/use-sweep";
 import {
-  DEFAULT_FILMS,
   DEFAULT_SETTINGS,
   DEFAULT_SUBSTRATE,
   type Medium,
   type Settings,
 } from "@/lib/stack";
-import { DEFAULT_STEPPED, type SteppedConfig } from "@/lib/stepped";
+import {
+  DEFAULT_STACK_ID,
+  DEFAULT_STACKS,
+  DEFAULT_STEPPED,
+  type Stack,
+  type SteppedConfig,
+} from "@/lib/stepped";
 
 function useSimulatorState() {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [substrate, setSubstrate] = useState<Medium>(DEFAULT_SUBSTRATE);
-  const [films, setFilms] = useState<EditableLayer[]>(DEFAULT_FILMS);
+  const [stacks, setStacks] = useState<Stack[]>(DEFAULT_STACKS);
+  const [activeStackId, setActiveStackId] = useState(DEFAULT_STACK_ID);
   const [stepped, setStepped] = useState<SteppedConfig>(DEFAULT_STEPPED);
   // 表示する回折次数の見方（0次のみ / 0次以外 / 全次数）。表示だけの切替で再計算はしない。
   const [mode, setMode] = useState<DiffractionMode>(DEFAULT_DIFFRACTION_MODE);
@@ -29,8 +34,10 @@ function useSimulatorState() {
     setSettings,
     substrate,
     setSubstrate,
-    films,
-    setFilms,
+    stacks,
+    setStacks,
+    activeStackId,
+    setActiveStackId,
     stepped,
     setStepped,
     mode,

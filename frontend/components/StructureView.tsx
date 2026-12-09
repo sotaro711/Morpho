@@ -160,6 +160,21 @@ function SteppedView({
     },
   ];
 
+  const showStackNames = new Set(columns.map((c) => c.stackName)).size > 1;
+  if (showStackNames) {
+    for (const c of columns) {
+      const last = c.slabs[c.slabs.length - 1];
+      annotations.push({
+        x: c.xNm + c.widthNm / 2,
+        y: subH + (last ? last.zNm + last.thicknessNm : 0),
+        yanchor: "bottom",
+        text: c.stackName,
+        showarrow: false,
+        font: { color: "#555555", size: 11 },
+      });
+    }
+  }
+
   return (
     <Plot
       data={[]}
@@ -174,7 +189,7 @@ function SteppedView({
         },
         yaxis: {
           title: { text: "高さ (nm)" },
-          range: [0, subH + maxTop * 1.05],
+          range: [0, subH + maxTop * (showStackNames ? 1.15 : 1.05)],
           zeroline: false,
         },
         shapes,
