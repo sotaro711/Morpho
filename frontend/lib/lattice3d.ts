@@ -321,9 +321,9 @@ function pillarColumns(
     raised: {
       x0,
       x1: x0 + config.widthNm,
-      prof: columnProfile(films, substrate, true, config.raiseNm),
+      prof: columnProfile(films, substrate, config.raiseNm),
     },
-    flat: { prof: columnProfile(films, substrate, false, config.raiseNm) },
+    flat: { prof: columnProfile(films, substrate, 0) },
   };
 }
 

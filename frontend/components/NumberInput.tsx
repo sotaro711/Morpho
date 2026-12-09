@@ -10,12 +10,13 @@ type Props = {
   step?: number;
   min?: number;
   max?: number;
+  disabled?: boolean;
   className?: string;
 };
 
 // 数値入力。編集中は文字列をローカル保持し、確定時（blur）に正規化する。
 // これにより「先頭0が残る」「途中状態(1. や空欄)が弾かれる」問題を防ぐ。
-export function NumberInput({ value, onChange, step, min, max, className }: Props) {
+export function NumberInput({ value, onChange, step, min, max, disabled, className }: Props) {
   const [text, setText] = useState(() => String(value));
   const [prevValue, setPrevValue] = useState(value);
 
@@ -34,6 +35,7 @@ export function NumberInput({ value, onChange, step, min, max, className }: Prop
       step={step}
       min={min}
       max={max}
+      disabled={disabled}
       className={className}
       onChange={(e) => {
         const t = e.target.value;
