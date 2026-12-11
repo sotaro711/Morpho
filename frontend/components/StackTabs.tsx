@@ -12,10 +12,18 @@ type Props = {
   activeId: string;
   onSelect: (id: string) => void;
   onChange: (stacks: Stack[]) => void;
+  /** 多層膜の数を固定し、追加と削除を出さない（市松模様の A・B）。 */
+  fixed?: boolean;
 };
 
 /** 多層膜の切替タブ。追加・名前変更・削除もここで行う。 */
-export function StackTabs({ stacks, activeId, onSelect, onChange }: Props) {
+export function StackTabs({
+  stacks,
+  activeId,
+  onSelect,
+  onChange,
+  fixed = false,
+}: Props) {
   const active = stackOf(stacks, activeId);
 
   const add = () => {
@@ -50,16 +58,18 @@ export function StackTabs({ stacks, activeId, onSelect, onChange }: Props) {
             {s.name || "（名前なし）"}
           </Button>
         ))}
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          onClick={add}
-          className="text-muted-foreground"
-        >
-          <Plus className="h-4 w-4" />
-          多層膜を追加
-        </Button>
+        {!fixed && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={add}
+            className="text-muted-foreground"
+          >
+            <Plus className="h-4 w-4" />
+            多層膜を追加
+          </Button>
+        )}
       </div>
 
       {stacks.length > 1 && (
@@ -78,15 +88,17 @@ export function StackTabs({ stacks, activeId, onSelect, onChange }: Props) {
               />
             </Field>
           </div>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={remove}
-            className="text-muted-foreground hover:text-destructive"
-          >
-            <Trash2 className="h-4 w-4 text-destructive/70" />
-            この多層膜を削除
-          </Button>
+          {!fixed && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={remove}
+              className="text-muted-foreground hover:text-destructive"
+            >
+              <Trash2 className="h-4 w-4 text-destructive/70" />
+              この多層膜を削除
+            </Button>
+          )}
         </div>
       )}
     </div>
