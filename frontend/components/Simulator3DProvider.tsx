@@ -6,8 +6,12 @@ import type { EditableLayer } from "@/lib/api/client";
 import { DEFAULT_DIFFRACTION_MODE, type DiffractionMode } from "@/lib/diffraction";
 import { useSweep } from "@/lib/hooks/use-sweep";
 import {
+  DEFAULT_CHECKER,
+  DEFAULT_CHECKER_STACKS,
   DEFAULT_PILLAR,
   DEFAULT_SPHERE,
+  type CheckerConfig,
+  type CheckerStacks,
   type PillarConfig,
   type SphereConfig,
   type Template3D,
@@ -31,6 +35,15 @@ function useSimulator3DState() {
     useState<EditableLayer[]>(DEFAULT_FILMS);
   const [pillarSubstrate, setPillarSubstrate] =
     useState<Medium>(DEFAULT_SUBSTRATE);
+  const [checker, setChecker] = useState<CheckerConfig>(DEFAULT_CHECKER);
+  const [checkerStacks, setCheckerStacks] = useState<CheckerStacks>(
+    DEFAULT_CHECKER_STACKS,
+  );
+  const [checkerActiveId, setCheckerActiveId] = useState(
+    DEFAULT_CHECKER_STACKS[0].id,
+  );
+  const [checkerSubstrate, setCheckerSubstrate] =
+    useState<Medium>(DEFAULT_SUBSTRATE);
   const [mode, setMode] = useState<DiffractionMode>(DEFAULT_DIFFRACTION_MODE);
   const colorsSweep = useSweep(); // 色チップ + 角度別スペクトル
   const anglesSweep = useSweep(); // 角度スイープチャート
@@ -50,6 +63,14 @@ function useSimulator3DState() {
     setPillarFilms,
     pillarSubstrate,
     setPillarSubstrate,
+    checker,
+    setChecker,
+    checkerStacks,
+    setCheckerStacks,
+    checkerActiveId,
+    setCheckerActiveId,
+    checkerSubstrate,
+    setCheckerSubstrate,
     mode,
     setMode,
     colorsSweep,

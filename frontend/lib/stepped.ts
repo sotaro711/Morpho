@@ -88,8 +88,14 @@ export function isStepped(config: SteppedConfig): boolean {
   return config.blocks.some((b) => b.widthNm > 0);
 }
 
-function filmsThicknessNm(stack: Stack): number {
+export function filmsThicknessNm(stack: Stack): number {
   return stack.films.reduce((sum, l) => sum + l.thicknessNm, 0);
+}
+
+/** 総膜厚 heightNm の多層膜の上面を topNm に合わせるための台座の高さ。 */
+export function raiseToAlignNm(heightNm: number, topNm: number): number {
+  // 総膜厚が同じでも足す順で 1e-14 程度ずれる。層境界と同じ精度で 0 に丸める。
+  return topNm - heightNm < 1e-6 ? 0 : topNm - heightNm;
 }
 
 /** ブロックごとの台座（基板上げ）の高さ。幅 0 のブロックも含め blocks と同じ並び。 */
@@ -104,8 +110,7 @@ export function blockRaisesNm(stacks: Stack[], config: SteppedConfig): number[] 
     0,
     ...heights.filter((_, i) => config.blocks[i].widthNm > 0),
   );
-  // 総膜厚が同じでも足す順で 1e-14 程度ずれる。層境界と同じ精度で 0 に丸める。
-  return heights.map((h) => (top - h < 1e-6 ? 0 : top - h));
+  return heights.map((h) => raiseToAlignNm(h, top));
 }
 
 /** 単位胞の周期（全ブロック幅の合計）。 */

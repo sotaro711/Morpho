@@ -26,9 +26,16 @@ import {
   type Optics,
   type Settings,
 } from "@/lib/stack";
-import { columnProfile, materialAt, type Slab } from "@/lib/stepped";
+import {
+  columnProfile,
+  filmsThicknessNm,
+  materialAt,
+  raiseToAlignNm,
+  type Slab,
+  type Stack,
+} from "@/lib/stepped";
 
-export type Template3D = "sphere" | "pillar";
+export type Template3D = "sphere" | "pillar" | "checker";
 
 /**
  * 基底数（RCWA が保持する逆格子ベクトルの本数）の既定値と上限。S4 は |G| の小さい順に
@@ -95,7 +102,35 @@ export const DEFAULT_PILLAR: PillarConfig = {
   numBasis: DEFAULT_NUM_BASIS_3D,
 };
 
-/** 断面図の向き。x なら y = 周期/2 を通る xz 面、y なら x = 周期/2 を通る yz 面。 */
+export type CheckerConfig = {
+  /** タイル 1 枚の x 方向の幅。周期はその 2 倍。 */
+  tileNm: number;
+  /** タイル 1 枚の y 方向の奥行き。周期はその 2 倍。 */
+  tileYNm: number;
+  /** 薄い方の多層膜の下に基板材料の台座を入れて、上面の高さを揃えるか。 */
+  alignTops: boolean;
+  numBasis: number;
+};
+
+export const DEFAULT_CHECKER: CheckerConfig = {
+  tileNm: 300,
+  tileYNm: 300,
+  alignTops: false,
+  numBasis: DEFAULT_NUM_BASIS_3D,
+};
+
+/** 市松模様の多層膜。必ず 2 つで、先頭（A）が単位胞の左下と右上、次（B）が残りの 2 枚。 */
+export type CheckerStacks = Stack[];
+
+export const DEFAULT_CHECKER_STACKS: CheckerStacks = [
+  { id: "checker-a", name: "多層膜 A", films: [] },
+  { id: "checker-b", name: "多層膜 B", films: [] },
+];
+
+/**
+ * 断面図の向き。x なら xz 面、y なら yz 面。球と角柱は単位胞の中央（y または x = 周期/2）、
+ * 市松模様は左下のタイルの中央を通る面で切る（中央はタイルの境目になるため）。
+ */
 export type SectionAxis = "x" | "y";
 
 /** 断面図の箱。x0, x1 は断面の面内座標（x または y）、z は基板表面を 0 とする高さ。 */
@@ -116,6 +151,11 @@ export type TopShape =
       widthNm: number;
       heightNm: number;
       name: string;
+      /** 形の中に書く文字と、形を塗り分ける番号（市松模様のタイル用）。 */
+      label?: string;
+      tone?: number;
+      /** 寸法線を付けない（同じ寸法の形が並ぶとき、1 つだけに付ける）。 */
+      noDimension?: boolean;
     }
   | {
       kind: "circle";
@@ -468,5 +508,163 @@ export function pillarSolids(
   stack(flat.prof, { x0: 0, x1: x0, y0, y1 });
   stack(flat.prof, { x0: x1, x1: px, y0, y1 });
   stack(raised.prof, { x0, x1, y0, y1 });
+  return solids;
+}
+
+// ---------------- 市松模様 ----------------
+
+/** タイルの配置（単位胞は 2×2 枚）。i, j はタイルの列と行、stack は 0 = A, 1 = B。 */
+const CHECKER_TILES = [
+  { i: 0, j: 0, stack: 0 },
+  { i: 1, j: 1, stack: 0 },
+  { i: 1, j: 0, stack: 1 },
+  { i: 0, j: 1, stack: 1 },
+] as const;
+
+/** A, B それぞれの z プロファイル（下から順）。 */
+function checkerProfiles(
+  config: CheckerConfig,
+  stacks: CheckerStacks,
+  substrate: Medium,
+): [Slab[], Slab[]] {
+  const heights = stacks.map(filmsThicknessNm);
+  const top = Math.max(...heights);
+  const prof = (k: 0 | 1) =>
+    columnProfile(
+      stacks[k].films,
+      substrate,
+      config.alignTops ? raiseToAlignNm(heights[k], top) : 0,
+    );
+  return [prof(0), prof(1)];
+}
+
+function tileRect(config: CheckerConfig, tile: { i: number; j: number }) {
+  return {
+    x0: tile.i * config.tileNm,
+    x1: (tile.i + 1) * config.tileNm,
+    y0: tile.j * config.tileYNm,
+    y1: (tile.j + 1) * config.tileYNm,
+  };
+}
+
+export function toCheckerSimulationRequest(
+  settings: Settings,
+  config: CheckerConfig,
+  stacks: CheckerStacks,
+  substrate: Medium,
+): SimulationRequest {
+  const profs = checkerProfiles(config, stacks, substrate);
+
+  const breaks = new Set<number>([0]);
+  for (const prof of profs) {
+    let z = 0;
+    for (const slab of prof) {
+      z += slab.thicknessNm;
+      breaks.add(Math.round(z * 1e6) / 1e6);
+    }
+  }
+  const zs = [...breaks].sort((a, b) => a - b);
+
+  // 各スライスは B の材料を背景に、A のタイル 2 枚を矩形領域として重ねる。
+  // 低い方の多層膜より上は空気なので、材料が無い高さは空気として扱う。
+  const air: Slab = { ...AIR, thicknessNm: 0 };
+  const layers: LayerDTO[] = [airLayer()];
+  for (let i = zs.length - 2; i >= 0; i--) {
+    const zMid = (zs[i] + zs[i + 1]) / 2;
+    const a = materialAt(profs[0], zMid) ?? air;
+    const b = materialAt(profs[1], zMid) ?? air;
+    const regions = sameOptics(a, b)
+      ? []
+      : CHECKER_TILES.filter((t) => t.stack === 0).map((t) => ({
+          shape: "rect" as const,
+          cxNm: (t.i + 0.5) * config.tileNm,
+          cyNm: (t.j + 0.5) * config.tileYNm,
+          widthNm: config.tileNm,
+          heightNm: config.tileYNm,
+          ...apiOptics(a),
+        }));
+    layers.push({
+      name: `slice${i}`,
+      thicknessNm: zs[i + 1] - zs[i],
+      ...apiOptics(b),
+      regions,
+    });
+  }
+  layers.push(substrateLayer(substrate));
+
+  return {
+    ...settings,
+    thetaDeg: 0,
+    numBasis: config.numBasis,
+    periodNm: config.tileNm * 2,
+    periodYNm: config.tileYNm * 2,
+    layers,
+  };
+}
+
+/** 上面図: タイル 4 枚。寸法線は右上の 1 枚にだけ付ける（周期の寸法線の内側に収まる）。 */
+export function checkerTopShapes(
+  config: CheckerConfig,
+  stacks: CheckerStacks,
+): TopShape[] {
+  return CHECKER_TILES.map((t) => ({
+    kind: "rect",
+    cxNm: (t.i + 0.5) * config.tileNm,
+    cyNm: (t.j + 0.5) * config.tileYNm,
+    widthNm: config.tileNm,
+    heightNm: config.tileYNm,
+    name: stacks[t.stack].name,
+    label: stacks[t.stack].name,
+    tone: t.stack,
+    noDimension: !(t.i === 1 && t.j === 1),
+  }));
+}
+
+export function checkerBoxes(
+  config: CheckerConfig,
+  stacks: CheckerStacks,
+  substrate: Medium,
+  axis: SectionAxis = "x",
+): Box[] {
+  const profs = checkerProfiles(config, stacks, substrate);
+  // 左下のタイルの中央を通る面なので、どちらの向きでも A → B の順に並ぶ
+  const size = axis === "x" ? config.tileNm : config.tileYNm;
+  const boxes: Box[] = [];
+  profs.forEach((prof, k) => {
+    let z = 0;
+    for (const slab of prof) {
+      boxes.push({
+        x0: k * size,
+        x1: (k + 1) * size,
+        z0: z,
+        z1: z + slab.thicknessNm,
+        ...slab,
+      });
+      z += slab.thicknessNm;
+    }
+  });
+  return boxes;
+}
+
+export function checkerSolids(
+  config: CheckerConfig,
+  stacks: CheckerStacks,
+  substrate: Medium,
+): Solid[] {
+  const profs = checkerProfiles(config, stacks, substrate);
+  const solids: Solid[] = [];
+  for (const tile of CHECKER_TILES) {
+    let z = 0;
+    for (const slab of profs[tile.stack]) {
+      solids.push({
+        kind: "box",
+        ...tileRect(config, tile),
+        z0: z,
+        z1: z + slab.thicknessNm,
+        ...slab,
+      });
+      z += slab.thicknessNm;
+    }
+  }
   return solids;
 }

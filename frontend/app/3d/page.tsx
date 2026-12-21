@@ -12,6 +12,7 @@ import { OpticsFields } from "@/components/OpticsFields";
 import { PairInsertForm } from "@/components/PairInsertForm";
 import { SegmentedToggle } from "@/components/SegmentedToggle";
 import { SettingsForm } from "@/components/SettingsForm";
+import { StackTabs } from "@/components/StackTabs";
 import { useSimulator3D } from "@/components/Simulator3DProvider";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -24,25 +25,33 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { saveResult } from "@/lib/api/client";
+import { saveResult, type EditableLayer } from "@/lib/api/client";
 import { hasDiffractionModes } from "@/lib/diffraction";
 import {
   NUM_BASIS_LIMIT_3D,
+  checkerBoxes,
+  checkerSolids,
+  checkerTopShapes,
   pillarBoxes,
   pillarSolids,
   pillarTopShapes,
   sphereBoxes,
   sphereSolids,
   sphereTopShapes,
+  toCheckerSimulationRequest,
   toPillarSimulationRequest,
   toSphereSimulationRequest,
+  type Box,
+  type CheckerConfig,
   type PillarConfig,
   type SectionAxis,
+  type Solid,
   type SphereConfig,
   type Template3D,
   type TopShape,
 } from "@/lib/lattice3d";
 import type { Medium, Settings } from "@/lib/stack";
+import { stackOf } from "@/lib/stepped";
 
 // Plotly はブラウザ専用なので SSR を無効化して読み込む。
 const SolidView = dynamic(
@@ -91,6 +100,7 @@ const REPEATS: { value: number; label: string }[] = [
 const TEMPLATES: { value: Template3D; label: string }[] = [
   { value: "sphere", label: "球の配列" },
   { value: "pillar", label: "角柱の段差" },
+  { value: "checker", label: "市松模様" },
 ];
 
 function topShapeRange(s: TopShape, axis: SectionAxis): [number, number] {
@@ -122,18 +132,88 @@ export default function Lattice3DPage() {
   const patchSettings = (p: Partial<Settings>) =>
     setSettings((s) => ({ ...s, ...p }));
 
-  const buildRequest = () =>
-    template === "sphere"
-      ? toSphereSimulationRequest(settings, sim.sphere, sim.sphereSubstrate)
-      : toPillarSimulationRequest(
+  // 入射面（φ=0 なら xz 面、90 なら yz 面）。断面図もこの面で切る。
+  const axis: SectionAxis = settings.phiDeg === 90 ? "y" : "x";
+
+  type Structure = {
+    periodNm: number;
+    periodYNm: number;
+    substrate: Medium;
+    setSubstrate: (v: Medium) => void;
+    topShapes: TopShape[];
+    boxes: Box[];
+    solids: Solid[];
+    request: () => ReturnType<typeof toSphereSimulationRequest>;
+  };
+  const structures: Record<Template3D, () => Structure> = {
+    sphere: () => ({
+      periodNm: sim.sphere.periodNm,
+      periodYNm: sim.sphere.periodYNm,
+      substrate: sim.sphereSubstrate,
+      setSubstrate: sim.setSphereSubstrate,
+      topShapes: sphereTopShapes(sim.sphere),
+      boxes: sphereBoxes(sim.sphere, axis),
+      solids: sphereSolids(sim.sphere),
+      request: () =>
+        toSphereSimulationRequest(settings, sim.sphere, sim.sphereSubstrate),
+    }),
+    pillar: () => ({
+      periodNm: sim.pillar.periodNm,
+      periodYNm: sim.pillar.periodYNm,
+      substrate: sim.pillarSubstrate,
+      setSubstrate: sim.setPillarSubstrate,
+      topShapes: pillarTopShapes(sim.pillar, sim.pillarSubstrate),
+      boxes: pillarBoxes(sim.pillar, sim.pillarFilms, sim.pillarSubstrate, axis),
+      solids: pillarSolids(sim.pillar, sim.pillarFilms, sim.pillarSubstrate),
+      request: () =>
+        toPillarSimulationRequest(
           settings,
           sim.pillar,
           sim.pillarFilms,
           sim.pillarSubstrate,
-        );
+        ),
+    }),
+    checker: () => ({
+      periodNm: sim.checker.tileNm * 2,
+      periodYNm: sim.checker.tileYNm * 2,
+      substrate: sim.checkerSubstrate,
+      setSubstrate: sim.setCheckerSubstrate,
+      topShapes: checkerTopShapes(sim.checker, sim.checkerStacks),
+      boxes: checkerBoxes(
+        sim.checker,
+        sim.checkerStacks,
+        sim.checkerSubstrate,
+        axis,
+      ),
+      solids: checkerSolids(
+        sim.checker,
+        sim.checkerStacks,
+        sim.checkerSubstrate,
+      ),
+      request: () =>
+        toCheckerSimulationRequest(
+          settings,
+          sim.checker,
+          sim.checkerStacks,
+          sim.checkerSubstrate,
+        ),
+    }),
+  };
+  const { periodNm, periodYNm, substrate, setSubstrate, topShapes, boxes, solids, request } =
+    structures[template]();
+
+  const checkerActive = stackOf(sim.checkerStacks, sim.checkerActiveId);
+  const updateCheckerFilms = (
+    update: (prev: EditableLayer[]) => EditableLayer[],
+  ) =>
+    sim.setCheckerStacks((prev) =>
+      prev.map((s) =>
+        s.id === checkerActive.id ? { ...s, films: update(s.films) } : s,
+      ),
+    );
 
   const runSimulation = async () => {
-    const base = buildRequest();
+    const base = request();
     // 2 次元ページと同じく直列に実行し、両方そろったら履歴に保存する。
     anglesSweep.clear();
     setSaveError(null);
@@ -157,17 +237,7 @@ export default function Lattice3DPage() {
     }
   };
 
-  // 入射面（φ=0 なら xz 面、90 なら yz 面）。断面図もこの面で切る。
-  const axis: SectionAxis = settings.phiDeg === 90 ? "y" : "x";
-  const periodNm =
-    template === "sphere" ? sim.sphere.periodNm : sim.pillar.periodNm;
-  const periodYNm =
-    template === "sphere" ? sim.sphere.periodYNm : sim.pillar.periodYNm;
   const sectionPeriodNm = axis === "x" ? periodNm : periodYNm;
-  const topShapes =
-    template === "sphere"
-      ? sphereTopShapes(sim.sphere)
-      : pillarTopShapes(sim.pillar, sim.pillarSubstrate);
   // 形が断面の横軸上で占める範囲（隣との隙間の寸法用）。
   const sectionExtent: [number, number] | null =
     topShapes.length === 0
@@ -176,16 +246,6 @@ export default function Lattice3DPage() {
           Math.min(...topShapes.map((s) => topShapeRange(s, axis)[0])),
           Math.max(...topShapes.map((s) => topShapeRange(s, axis)[1])),
         ];
-  const substrate =
-    template === "sphere" ? sim.sphereSubstrate : sim.pillarSubstrate;
-  const boxes =
-    template === "sphere"
-      ? sphereBoxes(sim.sphere, axis)
-      : pillarBoxes(sim.pillar, sim.pillarFilms, sim.pillarSubstrate, axis);
-  const solids =
-    template === "sphere"
-      ? sphereSolids(sim.sphere)
-      : pillarSolids(sim.pillar, sim.pillarFilms, sim.pillarSubstrate);
 
   return (
     <div className="mx-auto w-full max-w-6xl px-6 py-6">
@@ -214,10 +274,14 @@ export default function Lattice3DPage() {
                   </SelectContent>
                 </Select>
               </Field>
-              {template === "sphere" ? (
+              {template === "sphere" && (
                 <SphereForm value={sim.sphere} onChange={sim.setSphere} />
-              ) : (
+              )}
+              {template === "pillar" && (
                 <PillarForm value={sim.pillar} onChange={sim.setPillar} />
+              )}
+              {template === "checker" && (
+                <CheckerForm value={sim.checker} onChange={sim.setChecker} />
               )}
             </CardContent>
           </Card>
@@ -252,19 +316,52 @@ export default function Lattice3DPage() {
             </>
           )}
 
+          {template === "checker" && (
+            <>
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">多層膜</CardTitle>
+                </CardHeader>
+                <CardContent className="grid gap-3">
+                  <StackTabs
+                    fixed
+                    stacks={sim.checkerStacks}
+                    activeId={checkerActive.id}
+                    onSelect={sim.setCheckerActiveId}
+                    onChange={sim.setCheckerStacks}
+                  />
+                  <LayerEditor
+                    layers={checkerActive.films}
+                    onChange={(films) => updateCheckerFilms(() => films)}
+                  />
+                </CardContent>
+              </Card>
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">
+                    ペアをまとめて挿入
+                    <span className="ml-2 text-xs font-normal text-muted-foreground">
+                      → {checkerActive.name}
+                    </span>
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <PairInsertForm
+                    onInsert={(block) =>
+                      updateCheckerFilms((prev) => [...block, ...prev])
+                    }
+                  />
+                </CardContent>
+              </Card>
+            </>
+          )}
+
           <Card>
             <CardHeader>
               <CardTitle className="text-base">基板</CardTitle>
             </CardHeader>
             <CardContent>
-              <MediumFields
-                value={substrate}
-                onChange={
-                  template === "sphere"
-                    ? sim.setSphereSubstrate
-                    : sim.setPillarSubstrate
-                }
-              />
+              <MediumFields value={substrate} onChange={setSubstrate} />
             </CardContent>
           </Card>
 
@@ -617,6 +714,55 @@ function PillarForm({
           角柱が周期を超えています（隣の角柱と重なる）
         </p>
       )}
+    </div>
+  );
+}
+
+function CheckerForm({
+  value,
+  onChange,
+}: {
+  value: CheckerConfig;
+  onChange: (v: CheckerConfig) => void;
+}) {
+  const patch = (p: Partial<CheckerConfig>) => onChange({ ...value, ...p });
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      <Field label="タイルの幅 x (nm)">
+        <NumberInput
+          step={10}
+          min={1}
+          value={value.tileNm}
+          onChange={(tileNm) => patch({ tileNm })}
+        />
+      </Field>
+      <Field label="タイルの奥行き y (nm)">
+        <NumberInput
+          step={10}
+          min={1}
+          value={value.tileYNm}
+          onChange={(tileYNm) => patch({ tileYNm })}
+        />
+      </Field>
+      <NumBasisField
+        value={value.numBasis}
+        onChange={(numBasis) => patch({ numBasis })}
+      />
+      <p className="col-span-full text-xs text-muted-foreground">
+        周期はタイルの 2 倍（{value.tileNm * 2} × {value.tileYNm * 2} nm）
+      </p>
+      <label
+        className="col-span-full flex items-center gap-2 text-sm"
+        title="膜厚の薄い方の多層膜の下に基板材料の台座を入れて、厚い方と上面の高さを合わせる"
+      >
+        <input
+          type="checkbox"
+          className="size-4 accent-primary"
+          checked={value.alignTops}
+          onChange={(e) => patch({ alignTops: e.target.checked })}
+        />
+        基板を上げて上面を揃える
+      </label>
     </div>
   );
 }

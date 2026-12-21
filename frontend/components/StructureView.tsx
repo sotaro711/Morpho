@@ -814,6 +814,8 @@ export function TopView({
   for (const s of shapes) {
     const w = s.kind === "circle" ? s.radiusNm * 2 : s.widthNm;
     const h = s.kind === "circle" ? s.radiusNm * 2 : s.heightNm;
+    const tone = s.kind === "rect" ? s.tone : undefined;
+    const label = s.kind === "rect" ? s.label : undefined;
     const x0 = s.cxNm - w / 2;
     const x1 = s.cxNm + w / 2;
     const y0 = s.cyNm - h / 2;
@@ -830,11 +832,21 @@ export function TopView({
           y0: y0 + j * periodYNm,
           x1: x1 + i * periodNm,
           y1: y1 + j * periodYNm,
-          fillcolor: PALETTE[0],
+          fillcolor: PALETTE[(tone ?? 0) % PALETTE.length],
           line: { color: "#333333", width: 1 },
         });
+        if (label) {
+          annotations.push({
+            x: s.cxNm + i * periodNm,
+            y: s.cyNm + j * periodYNm,
+            text: label,
+            showarrow: false,
+            font: { color: "#ffffff", size: repeat > 1 ? 9 : 12 },
+          });
+        }
       }
     }
+    if (s.kind === "rect" && s.noDimension) continue;
     extensionY(x0, y1 + lastY, sizeY);
     extensionY(x1, y1 + lastY, sizeY);
     dimension(x0, sizeY, x1, sizeY, s.kind === "circle" ? `φ${w}` : `${w}`);
