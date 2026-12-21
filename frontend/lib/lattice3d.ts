@@ -102,20 +102,25 @@ export const DEFAULT_PILLAR: PillarConfig = {
   numBasis: DEFAULT_NUM_BASIS_3D,
 };
 
+/** 上面の揃え方。pedestal は薄い方の下に基板材料の台座、fill は薄い方の上を材料で埋める。 */
+export type CheckerAlign = "none" | "pedestal" | "fill";
+
 export type CheckerConfig = {
   /** タイル 1 枚の x 方向の幅。周期はその 2 倍。 */
   tileNm: number;
   /** タイル 1 枚の y 方向の奥行き。周期はその 2 倍。 */
   tileYNm: number;
-  /** 薄い方の多層膜の下に基板材料の台座を入れて、上面の高さを揃えるか。 */
-  alignTops: boolean;
+  align: CheckerAlign;
+  /** fill で上を埋める材料。null なら基板と同じ。 */
+  fill: Medium | null;
   numBasis: number;
 };
 
 export const DEFAULT_CHECKER: CheckerConfig = {
   tileNm: 300,
   tileYNm: 300,
-  alignTops: false,
+  align: "none",
+  fill: null,
   numBasis: DEFAULT_NUM_BASIS_3D,
 };
 
@@ -529,12 +534,18 @@ function checkerProfiles(
 ): [Slab[], Slab[]] {
   const heights = stacks.map(filmsThicknessNm);
   const top = Math.max(...heights);
-  const prof = (k: 0 | 1) =>
-    columnProfile(
+  const prof = (k: 0 | 1) => {
+    const gapNm = raiseToAlignNm(heights[k], top);
+    const slabs = columnProfile(
       stacks[k].films,
       substrate,
-      config.alignTops ? raiseToAlignNm(heights[k], top) : 0,
+      config.align === "pedestal" ? gapNm : 0,
     );
+    if (config.align === "fill" && gapNm > 0) {
+      slabs.push({ ...(config.fill ?? substrate), thicknessNm: gapNm });
+    }
+    return slabs;
+  };
   return [prof(0), prof(1)];
 }
 
@@ -566,7 +577,7 @@ export function toCheckerSimulationRequest(
   const zs = [...breaks].sort((a, b) => a - b);
 
   // 各スライスは B の材料を背景に、A のタイル 2 枚を矩形領域として重ねる。
-  // 低い方の多層膜より上は空気なので、材料が無い高さは空気として扱う。
+  // 低い方の多層膜より上は（埋めていなければ）空気なので、材料が無い高さは空気として扱う。
   const air: Slab = { ...AIR, thicknessNm: 0 };
   const layers: LayerDTO[] = [airLayer()];
   for (let i = zs.length - 2; i >= 0; i--) {

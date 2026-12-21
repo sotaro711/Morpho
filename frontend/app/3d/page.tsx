@@ -42,6 +42,7 @@ import {
   toPillarSimulationRequest,
   toSphereSimulationRequest,
   type Box,
+  type CheckerAlign,
   type CheckerConfig,
   type PillarConfig,
   type SectionAxis,
@@ -281,7 +282,11 @@ export default function Lattice3DPage() {
                 <PillarForm value={sim.pillar} onChange={sim.setPillar} />
               )}
               {template === "checker" && (
-                <CheckerForm value={sim.checker} onChange={sim.setChecker} />
+                <CheckerForm
+                  value={sim.checker}
+                  onChange={sim.setChecker}
+                  substrate={sim.checkerSubstrate}
+                />
               )}
             </CardContent>
           </Card>
@@ -718,12 +723,20 @@ function PillarForm({
   );
 }
 
+const CHECKER_ALIGNS: { value: CheckerAlign; label: string }[] = [
+  { value: "none", label: "揃えない" },
+  { value: "pedestal", label: "薄い方の下に基板の台座を入れて揃える" },
+  { value: "fill", label: "薄い方の上を埋めて揃える" },
+];
+
 function CheckerForm({
   value,
   onChange,
+  substrate,
 }: {
   value: CheckerConfig;
   onChange: (v: CheckerConfig) => void;
+  substrate: Medium;
 }) {
   const patch = (p: Partial<CheckerConfig>) => onChange({ ...value, ...p });
   return (
@@ -751,18 +764,47 @@ function CheckerForm({
       <p className="col-span-full text-xs text-muted-foreground">
         周期はタイルの 2 倍（{value.tileNm * 2} × {value.tileYNm * 2} nm）
       </p>
-      <label
-        className="col-span-full flex items-center gap-2 text-sm"
-        title="膜厚の薄い方の多層膜の下に基板材料の台座を入れて、厚い方と上面の高さを合わせる"
-      >
-        <input
-          type="checkbox"
-          className="size-4 accent-primary"
-          checked={value.alignTops}
-          onChange={(e) => patch({ alignTops: e.target.checked })}
-        />
-        基板を上げて上面を揃える
-      </label>
+      <div className="col-span-full">
+        <Field label="上面の高さ">
+          <Select
+            value={value.align}
+            onValueChange={(v) => patch({ align: v as CheckerAlign })}
+          >
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {CHECKER_ALIGNS.map((a) => (
+                <SelectItem key={a.value} value={a.value}>
+                  {a.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+      </div>
+      {value.align === "fill" && (
+        <div className="col-span-full grid gap-2">
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="size-4 accent-primary"
+              checked={value.fill === null}
+              onChange={(e) =>
+                patch({ fill: e.target.checked ? null : { ...substrate } })
+              }
+            />
+            基板と同じ材料で埋める
+          </label>
+          {value.fill !== null && (
+            <MediumFields
+              label="埋める材料"
+              value={value.fill}
+              onChange={(fill) => patch({ fill })}
+            />
+          )}
+        </div>
+      )}
     </div>
   );
 }
